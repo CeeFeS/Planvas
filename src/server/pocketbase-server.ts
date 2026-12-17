@@ -28,6 +28,8 @@ function pocketBaseUrl(): string {
 export function createServerPocketBase(token?: string): PocketBase {
   const pb = new PocketBase(pocketBaseUrl())
   pb.autoCancellation(false)
+  // Next.js caches server-side fetch() by default; every read must hit PocketBase
+  pb.beforeSend = (url, options) => ({ url, options: { ...options, cache: 'no-store' } })
   if (token) pb.authStore.save(token, null)
   return pb
 }
