@@ -23,6 +23,7 @@ const PUBLIC_PREFIXES = [
 const EXCLUDED_PATHS = [
   '/_next',
   '/api',
+  '/mcp', // MCP-Endpunkt (eigene Bearer-Authentifizierung)
   '/favicon.ico',
   '/icon.svg', // App-Router Favicon (Next.js Metadata-Route)
   '/apple-icon', // App-Router Apple-Touch-Icon (falls vorhanden)
@@ -92,12 +93,13 @@ export const config = {
     /*
      * Match all request paths except for the ones starting with:
      * - api (API routes)
+     * - mcp (MCP endpoint)
      * - _next/static (static files)
      * - _next/image (image optimization files)
      * - favicon.ico (favicon file)
      * plus anything with a static asset extension (fonts, images, …) so
      * `public/` files never pay for the auth check.
      */
-    '/((?!api|_next/static|_next/image|favicon.ico|icon.svg|apple-icon|.*\\.(?:png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|txt|xml|webmanifest)$).*)',
+    '/((?!api|mcp|_next/static|_next/image|favicon.ico|icon.svg|apple-icon|.*\\.(?:png|jpe?g|gif|svg|webp|avif|ico|woff2?|ttf|txt|xml|webmanifest)$).*)',
   ],
 }
