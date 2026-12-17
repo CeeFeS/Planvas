@@ -10,7 +10,7 @@
 [![Backend: PocketBase](https://img.shields.io/badge/Backend-PocketBase-blue?style=flat-square)](https://pocketbase.io/)
 [![Docker Ready](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
-![Version](https://img.shields.io/badge/Version-0.10.0-green?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.11.0-green?style=flat-square)
 
 </div>
 
@@ -72,6 +72,12 @@ Give someone view or edit access. The same dialog turns on a public view-only li
 - Public view-only link at `/share/[token]`.
 - CSV export from the share dialog.
 
+**Automation**
+
+- REST API under `/api/v1` for projects, tasks, resources, allocations, columns and sharing.
+- MCP server at `/mcp`, so AI assistants can read and paint plans.
+- Both act with your account’s rights, and open grids update live.
+
 **The app**
 
 - English and German.
@@ -107,11 +113,11 @@ cd Planvas
 docker compose up -d --build
 ```
 
-Open `http://your-server/` (port 80, or `APP_PORT` in a `.env` file). Leave `NEXT_PUBLIC_POCKETBASE_URL` empty so the browser uses the same origin; nginx routes `/api` to PocketBase. The setup screen creates the first admin.
+Open `http://your-server/` (port 80, or `APP_PORT` in a `.env` file). Leave `NEXT_PUBLIC_POCKETBASE_URL` empty so the browser uses the same origin; nginx routes `/api` to PocketBase, except the Planvas API under `/api/v1`. The setup screen creates the first admin.
 
 ```
 nginx :80
-  ├─ Next.js :3000
+  ├─ Next.js :3000      (app, /api/v1, /mcp)
   └─ PocketBase :8080 → SQLite volume
 ```
 
@@ -141,6 +147,56 @@ docker run --rm -v tinyplanvas_pocketbase_data:/data -v "$(pwd)":/backup alpine 
 
 </details>
 
+## REST API and MCP
+
+Log in once and send the token as `Authorization: Bearer …`. Tokens last about 7 days; `POST /api/v1/auth/refresh` returns a new one.
+
+```bash
+TOKEN=$(curl -s -X POST http://your-server/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"you@example.com","password":"…"}' | jq -r .token)
+
+curl -H "Authorization: Bearer $TOKEN" http://your-server/api/v1/projects
+
+# Paint Anna at 50% for every slot in March (ids from GET /api/v1/projects/:id)
+curl -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"from":"2027-03-01","to":"2027-03-31","percentage":50}' \
+  http://your-server/api/v1/resources/RESOURCE_ID/allocations
+```
+
+Dates are `YYYY-MM-DD`; any date inside a slot addresses that slot, weeks start on Monday.
+
+<details>
+<summary>Endpoints</summary>
+
+| | |
+|---|---|
+| Auth | `POST /auth/login`, `POST /auth/refresh`, `GET /me`, `GET /health` |
+| Projects | `GET` `POST /projects`, `GET` `PATCH` `DELETE /projects/:id` (`GET` returns the full tree) |
+| Reports | `GET /projects/:id/utilization?from&to`, `GET /projects/:id/export.csv?lang=en\|de` |
+| Tasks | `POST /projects/:id/tasks`, `PATCH` `DELETE /tasks/:id` (`parent_id` moves a task) |
+| Resources | `POST /tasks/:id/resources`, `PATCH` `DELETE /resources/:id`, `PUT /resources/:id/color` |
+| Allocations | `PUT` `DELETE /resources/:id/allocations` with `dates` or `from`/`to` (`DELETE` also takes `all`) |
+| Columns | `POST /projects/:id/columns`, `PATCH` `DELETE /columns/:id`, `PUT /columns/:id/values` |
+| Sharing | `PUT` `DELETE /projects/:id/share-link`, `GET` `PUT /projects/:id/members`, `DELETE /projects/:id/members/:userId` |
+
+All paths start with `/api/v1`. Errors come back as `{ "error": { "status", "message", "details" } }`.
+
+</details>
+
+The MCP server speaks Streamable HTTP at `/mcp` and offers the same operations as tools (`list_projects`, `get_project`, `set_allocations`, `get_utilization`, …). Add it to your client with the token as a header:
+
+```json
+{
+  "mcpServers": {
+    "planvas": {
+      "url": "http://your-server/mcp",
+      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
+    }
+  }
+}
+```
+
 ## Stack
 
 | | |
@@ -151,18 +207,19 @@ docker run --rm -v tinyplanvas_pocketbase_data:/data -v "$(pwd)":/backup alpine 
 | Deploy | Docker Compose, nginx |
 
 ```
-src/app            Next.js routes (dashboard, project, public share)
+src/app            Next.js routes (dashboard, project, public share, /api/v1, /mcp)
 src/components     grid, brush, sharing, auth
-src/lib            API client, i18n, types
+src/lib            API client, planning rules, i18n, types
+src/server         REST and MCP service layer
 pocketbase         migrations and PocketBase image
 nginx              reverse proxy
 ```
 
 ## Roadmap
 
-Already in: dark mode, public links, CSV export, priorities, custom columns, filters, resource colors.
+Already in: dark mode, public links, CSV export, priorities, custom columns, filters, resource colors, REST API and MCP.
 
-Not yet: a public REST API, PDF and Excel export. Ideas past that — calendar sync, utilization charts, overallocation notices — belong in a GitHub issue.
+Not yet: PDF and Excel export, long-lived API keys. Ideas past that — calendar sync, utilization charts, overallocation notices — belong in a GitHub issue.
 
 ## Contributing
 
