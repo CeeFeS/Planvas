@@ -77,6 +77,7 @@ Give someone view or edit access. The same dialog turns on a public view-only li
 - REST API under `/api/v1` for projects, tasks, resources, allocations, columns and sharing.
 - MCP server at `/mcp`, so AI assistants can read and paint plans.
 - Both act with your account’s rights, and open grids update live.
+- Built-in reference at `/docs` with examples, a request console and MCP client setup; OpenAPI 3.1 at `/api/v1/openapi.json`.
 
 **The app**
 
@@ -149,6 +150,8 @@ docker run --rm -v tinyplanvas_pocketbase_data:/data -v "$(pwd)":/backup alpine 
 
 ## REST API and MCP
 
+The full reference lives in the app: **Settings → API & MCP → Open documentation** (`/docs`). It lists every endpoint and MCP tool with schemas and code samples, runs requests with your session, and generates client configs for Cursor, Claude, VS Code and others. Tools like Postman or code generators can import `/api/v1/openapi.json`.
+
 Log in once and send the token as `Authorization: Bearer …`. Tokens last about 7 days; `POST /api/v1/auth/refresh` returns a new one.
 
 ```bash
@@ -207,7 +210,7 @@ The MCP server speaks Streamable HTTP at `/mcp` and offers the same operations a
 | Deploy | Docker Compose, nginx |
 
 ```
-src/app            Next.js routes (dashboard, project, public share, /api/v1, /mcp)
+src/app            Next.js routes (dashboard, project, public share, /docs, /api/v1, /mcp)
 src/components     grid, brush, sharing, auth
 src/lib            API client, planning rules, i18n, types
 src/server         REST and MCP service layer
