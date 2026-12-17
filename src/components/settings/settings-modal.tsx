@@ -1,20 +1,21 @@
 'use client'
 
 import { useState } from 'react'
-import { X, User, Shield, Settings, Globe, Palette } from 'lucide-react'
+import { X, User, Shield, Settings, Globe, Palette, Braces } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { useTranslation } from '@/lib/language-context'
 import { AdminPanel } from './admin-panel'
 import { ProfilePanel } from './profile-panel'
 import { LanguagePanel } from './language-panel'
 import { AppearancePanel } from './appearance-panel'
+import { ApiPanel } from './api-panel'
 
 interface SettingsModalProps {
   isOpen: boolean
   onClose: () => void
 }
 
-type SettingsTab = 'profile' | 'appearance' | 'language' | 'admin'
+type SettingsTab = 'profile' | 'appearance' | 'language' | 'api' | 'admin'
 
 export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const { isAdmin } = useAuth()
@@ -27,6 +28,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
     { id: 'profile' as const, label: t('settings', 'profile'), icon: User },
     { id: 'appearance' as const, label: t('settings', 'appearance'), icon: Palette },
     { id: 'language' as const, label: t('settings', 'language'), icon: Globe },
+    { id: 'api' as const, label: t('settings', 'api'), icon: Braces },
     ...(isAdmin ? [{ id: 'admin' as const, label: t('settings', 'administration'), icon: Shield }] : []),
   ]
 
@@ -82,6 +84,7 @@ export function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
             {activeTab === 'profile' && <ProfilePanel />}
             {activeTab === 'appearance' && <AppearancePanel />}
             {activeTab === 'language' && <LanguagePanel />}
+            {activeTab === 'api' && <ApiPanel />}
             {activeTab === 'admin' && isAdmin && <AdminPanel />}
           </div>
         </div>
