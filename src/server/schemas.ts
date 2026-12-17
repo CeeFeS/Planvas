@@ -2,14 +2,17 @@ import { z } from 'zod'
 
 /** Input schemas shared by the REST routes and the MCP tools. */
 
-export const Id = z.string().regex(/^[a-z0-9]{15}$/, 'Expected a 15-character record id')
-
-export const IsoDate = z
+export const Id = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expected a date as YYYY-MM-DD')
-  .refine(value => !Number.isNaN(Date.parse(value)), 'Invalid date')
+  .regex(/^[a-z0-9]{15}$/, 'Expected a 15-character record id')
+  .meta({ examples: ['k3x9p2m7q1w8e5r'] })
 
-export const HexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Expected a color as #RRGGBB')
+export const IsoDate = z.iso.date({ error: 'Expected a date as YYYY-MM-DD' }).meta({ examples: ['2027-03-01'] })
+
+export const HexColor = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, 'Expected a color as #RRGGBB')
+  .meta({ examples: ['#216E39'] })
 
 const Name = z.string().trim().min(1).max(500)
 
@@ -69,7 +72,7 @@ export const ResourceColorInput = z.object({
 const SlotSelection = {
   dates: z.array(IsoDate).min(1).max(1000).optional().describe('Any date inside each slot'),
   from: IsoDate.optional().describe('Range start (inclusive)'),
-  to: IsoDate.optional().describe('Range end (inclusive)'),
+  to: IsoDate.meta({ examples: ['2027-03-31'] }).optional().describe('Range end (inclusive)'),
 }
 
 export const SetAllocationsInput = z.object({
