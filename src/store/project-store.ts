@@ -18,9 +18,8 @@ import {
   computeTaskAggregation,
   buildAllocationMap,
   mergeTaskComputed,
-  generateNextDisplayId,
-  generateNextSubtaskDisplayId,
 } from '@/lib/utils'
+import { colorForResourceName, nextSortOrder, planTaskMove } from '@/lib/planning-rules'
 import * as api from '@/lib/pocketbase-api'
 import { errorText } from '@/lib/i18n'
 import type { RecordSubscription } from 'pocketbase'
@@ -358,27 +357,10 @@ export function findResourceInTree(
   return undefined
 }
 
-/**
- * Resources with the same name are the same person/thing across tasks, so they
- * share one color. Returns the color of that group (ignoring `excludeId`).
- */
-function colorForResourceName(resources: Resource[], name: string, excludeId?: string): string | undefined {
-  return resources.find(r => r.id !== excludeId && r.name === name && r.color_hex)?.color_hex
-}
-
 /** Painted cells of all resources sharing `name` - the scope of a recolor. */
 export function countAllocationsForResourceName(state: ProjectState, name: string): number {
   const ids = new Set(state.resources.filter(r => r.name === name).map(r => r.id))
   return state.allocations.filter(a => ids.has(a.resource_id)).length
-}
-
-/**
- * Next free sort order within a sibling group. Using max+1 (instead of count+1)
- * keeps ordering stable in projects where earlier siblings were deleted.
- */
-function nextSortOrder(siblings: Task[]): number {
-  if (siblings.length === 0) return 1
-  return Math.max(...siblings.map(s => s.sort_order ?? 0)) + 1
 }
 
 // ==================== Store ====================
@@ -590,56 +572,12 @@ export const useProjectStore = create<ProjectStore>()(
       if (id.startsWith('temp_')) return false
 
       const tasks = get().tasks
-      const task = tasks.find(t => t.id === id)
-      if (!task) return false
-
-      const currentParentId = task.parent_id || null
-      if (currentParentId === newParentId) return false
-
-      // Only one nesting level: a task that has subtasks cannot become a subtask
-      if (newParentId && tasks.some(t => t.parent_id === id)) return false
-
-      const newParent = newParentId ? tasks.find(t => t.id === newParentId) : null
-      if (newParentId && (!newParent || newParent.parent_id)) return false
-
-      const siblings = tasks.filter(
-        t => t.id !== id && (newParentId ? t.parent_id === newParentId : !t.parent_id)
-      )
-
-      let sortOrder: number
-      let displayId: string
-
-      if (newParent) {
-        sortOrder = nextSortOrder(siblings)
-        displayId = generateNextSubtaskDisplayId(
-          newParent.display_id,
-          siblings.map(s => s.display_id)
-        )
-      } else {
-        // Outdent: land between the former parent and the next root task.
-        // Halving the gap keeps repeated outdents from colliding on one value.
-        const oldParent = currentParentId ? tasks.find(t => t.id === currentParentId) : null
-        if (oldParent) {
-          const parentOrder = oldParent.sort_order ?? 0
-          const nextRootOrder = siblings
-            .map(s => s.sort_order ?? 0)
-            .filter(order => order > parentOrder)
-            .sort((a, b) => a - b)[0]
-          sortOrder = nextRootOrder !== undefined
-            ? (parentOrder + nextRootOrder) / 2
-            : parentOrder + 1
-        } else {
-          sortOrder = nextSortOrder(siblings)
-        }
-        displayId = generateNextDisplayId(siblings.map(s => s.display_id))
-      }
+      const currentParentId = tasks.find(t => t.id === id)?.parent_id || null
+      const move = planTaskMove(tasks, id, newParentId)
+      if (!move) return false
 
       try {
-        await get().updateTaskAsync(id, {
-          parent_id: newParentId ?? '',
-          sort_order: sortOrder,
-          display_id: displayId,
-        })
+        await get().updateTaskAsync(id, move)
       } catch {
         return false
       }
