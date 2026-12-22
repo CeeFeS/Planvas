@@ -46,7 +46,7 @@ const Me = User.extend({
 })
 
 const Login = z.object({ token: example(z.string(), 'eyJhbGciOiJIUzI1NiIs…'), user: User })
-const Health = z.object({ status: z.literal('ok'), version: example(z.string(), APP_VERSION || '0.11.0') })
+const Health = z.object({ status: z.literal('ok'), version: example(z.string(), APP_VERSION || '0.12.0') })
 const Deleted = z.object({ deleted: z.literal(true) })
 
 const Project = z.object({
@@ -155,6 +155,11 @@ const Member = z.object({
   permission: S.PermissionSchema,
 })
 const Members = z.object({ project_id: RecordId, owner_id: RecordId, members: z.array(Member) })
+const ProjectOwner = z.object({ project_id: RecordId, owner_id: RecordId, owner_name: example(z.string(), 'Ben') })
+
+const ManagedUser = User.extend({ created: Timestamp })
+const UserListItem = ManagedUser.extend({ projects: example(z.number().int(), 3).describe('Number of projects the user owns') })
+const DeletedUser = Deleted.extend({ transferred_to: RecordId.nullable().describe('New owner of the user’s projects') })
 
 const MODELS = {
   Error: ErrorModel,
@@ -177,6 +182,10 @@ const MODELS = {
   ShareLink,
   Member,
   Members,
+  ProjectOwner,
+  ManagedUser,
+  UserListItem,
+  DeletedUser,
 } satisfies Record<string, z.ZodType>
 
 const ShareLinkInput = z.object({
@@ -199,6 +208,9 @@ const INPUTS = {
   SetCustomValueInput: S.SetCustomValueInput,
   ShareLinkInput,
   SetMemberInput: S.SetMemberInput,
+  ProjectOwnerInput: S.ProjectOwnerInput,
+  CreateUserInput: S.CreateUserInput,
+  UpdateUserInput: S.UpdateUserInput,
 } satisfies Record<string, z.ZodType>
 
 type ModelName = keyof typeof MODELS
@@ -260,8 +272,9 @@ const OPERATIONS: OperationDef[] = [
   // ---------- Projects ----------
   {
     method: 'get', path: '/projects', tag: 'Projects', id: 'listProjects',
-    summary: 'List projects', description: 'All projects you own or that are shared with you, with your access level.',
-    response: { array: 'ProjectListItem' },
+    summary: 'List projects',
+    description: 'All projects you own or that are shared with you, with your access level. Admins can pass `all=true` to list every project.',
+    query: S.ListProjectsQuery, response: { array: 'ProjectListItem' },
   },
   {
     method: 'post', path: '/projects', tag: 'Projects', id: 'createProject',
@@ -421,6 +434,39 @@ const OPERATIONS: OperationDef[] = [
     summary: 'Revoke access', description: 'Removes a user’s access to the project. Owner only.',
     response: 'Deleted',
   },
+  {
+    method: 'put', path: '/projects/{id}/owner', tag: 'Sharing', id: 'setProjectOwner',
+    summary: 'Transfer ownership',
+    description: 'Hands the project to another user, found by email or id. Any separate access of the new owner is removed. Admins, or the current owner.',
+    body: 'ProjectOwnerInput', bodyExample: { email: 'ben@example.com' },
+    response: 'ProjectOwner', errors: [400, 401, 404],
+  },
+
+  // ---------- Users ----------
+  {
+    method: 'get', path: '/users', tag: 'Users', id: 'listUsers',
+    summary: 'List users', description: 'Every account with its role and number of owned projects. Admins only.',
+    response: { array: 'UserListItem' }, errors: [401, 403],
+  },
+  {
+    method: 'post', path: '/users', tag: 'Users', id: 'createUser',
+    summary: 'Create user', description: 'Creates an account with an initial password. `isAdmin` makes it an administrator. Admins only.',
+    body: 'CreateUserInput', bodyExample: { name: 'Ben', email: 'ben@example.com', password: 'change-me-soon', isAdmin: false },
+    status: 201, response: 'ManagedUser', errors: [400, 401, 403],
+  },
+  {
+    method: 'patch', path: '/users/{id}', tag: 'Users', id: 'updateUser',
+    summary: 'Update user',
+    description: 'Changes name, email, password or admin role. A new password does not need the old one. Admins cannot drop their own role, and the last admin keeps it. Admins only.',
+    body: 'UpdateUserInput', bodyExample: { isAdmin: true },
+    response: 'ManagedUser', errors: [400, 401, 403, 404],
+  },
+  {
+    method: 'delete', path: '/users/{id}', tag: 'Users', id: 'deleteUser',
+    summary: 'Delete user',
+    description: 'Deletes the account and its access to shared projects. If it owns projects, `transfer_to` (body or query string) names their new owner. Your own account and the last admin cannot be deleted. Admins only.',
+    query: S.DeleteUserInput, response: 'DeletedUser', errors: [400, 401, 403, 404],
+  },
 ]
 
 const TAGS = [
@@ -431,12 +477,14 @@ const TAGS = [
   { name: 'Allocations', description: 'Painted cells: one percentage per resource and slot.' },
   { name: 'Reports', description: 'Utilization and CSV export.' },
   { name: 'Custom columns', description: 'Free-text Markdown columns for tasks and resources.' },
-  { name: 'Sharing', description: 'Public view-only links and access for other users.' },
+  { name: 'Sharing', description: 'Public view-only links, access for other users and ownership.' },
+  { name: 'Users', description: 'Accounts and the admin role. Administrators only.' },
 ]
 
 const ERROR_TEXT: Record<number, string> = {
   400: 'Invalid input, or the operation is not allowed (e.g. writing with view access)',
   401: 'Missing, invalid or expired token',
+  403: 'Only administrators can do this',
   404: 'Not found, or hidden because you have no access',
 }
 

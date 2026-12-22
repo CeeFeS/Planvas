@@ -95,10 +95,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     }
   }, [])
 
-  // Check admin status using API function (includes localStorage fallback).
-  // Tied to the user identity so the synchronous localStorage read happens on
-  // sign-in instead of on every render of every consumer.
-  const isAdmin = useMemo(() => (user ? api.isAdmin() : false), [user])
+  const isAdmin = !!user?.isAdmin
 
   const value = useMemo<AuthContextType>(
     () => ({

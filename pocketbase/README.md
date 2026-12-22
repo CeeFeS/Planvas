@@ -36,19 +36,18 @@ The following collections are created automatically:
 | `resources` | Resources assigned to tasks |
 | `allocations` | Time-based resource assignments |
 
-## API rules
+## API rules and hooks
 
-By default every collection is readable and writable by every user (for development).
+The migrations set the access rules: owners and users a project is shared
+with read it, owners and editors change it, and users with `isAdmin` may
+read and change everything.
 
-**Tighten the rules before production.**
+`pb_hooks/users.pb.js` guards the accounts:
 
-Example of project-based access control:
-```
-listRule: @request.auth.id != ""
-createRule: @request.auth.id != ""
-updateRule: @request.auth.id = user_id
-deleteRule: @request.auth.id = user_id
-```
+- The first account becomes admin; afterwards only admins create accounts.
+- The last admin cannot lose the role or be deleted.
+- Deleting a user requires `?transfer_to=<userId>` when they own projects;
+  those projects move to that user.
 
 ## Realtime
 

@@ -37,21 +37,36 @@ export interface ProjectWithOwner extends Project {
 }
 
 /**
- * Fetch projects the current user may access.
- * Server-side PocketBase rules enforce owner / project_permissions;
- * share_token is never returned for foreign projects.
+ * Fetch the projects the current user owns or that are shared with them.
+ * Server-side PocketBase rules enforce owner / project_permissions; admins may
+ * read every project, but their dashboard still only lists their own plans.
  */
 export async function fetchProjects(): Promise<ProjectWithOwner[]> {
-  const pb = getPocketBase()
   const currentUser = getCurrentUser()
-  
   if (!currentUser) {
     return []
   }
-  
-  // listRule already restricts to owned + explicitly shared projects
-  const accessibleProjects = await pb.collection('projects').getFullList<Project>()
-  
+
+  const pb = getPocketBase()
+  const [readable, grants] = await Promise.all([
+    pb.collection('projects').getFullList<Project>(),
+    pb.collection('project_permissions').getFullList<ProjectPermission>({
+      filter: pb.filter('user_id = {:userId}', { userId: currentUser.id }),
+    }),
+  ])
+  const granted = new Set(grants.map(g => g.project_id))
+  return withOwners(readable.filter(p => p.user_id === currentUser.id || granted.has(p.id)))
+}
+
+/** Every project of the installation (admins only; others get their own). */
+export async function fetchAllProjects(): Promise<ProjectWithOwner[]> {
+  const pb = getPocketBase()
+  return withOwners(await pb.collection('projects').getFullList<Project>({ sort: 'name' }))
+}
+
+async function withOwners(accessibleProjects: Project[]): Promise<ProjectWithOwner[]> {
+  const pb = getPocketBase()
+
   // Collect unique user IDs to fetch owner info
   const ownerIds = [...new Set(accessibleProjects.map(p => p.user_id).filter(Boolean))]
   
@@ -527,8 +542,8 @@ export async function fetchProjectFullData(projectId: string): Promise<ProjectFu
       )
       userPermission = permission.permission_level as 'edit' | 'view'
     } catch {
-      // No permission found
-      userPermission = null
+      // No permission found; admins may edit every project
+      userPermission = currentUser.isAdmin ? 'edit' : null
     }
   }
   
@@ -983,24 +998,15 @@ export async function login(credentials: LoginCredentials): Promise<User> {
   
   // Login successful - mark setup as complete (users exist!)
   markSetupComplete()
-  
-  const user = authData.record as unknown as User
-  
-  // Check if this user is the first admin (fallback if isAdmin field doesn't exist)
-  const firstAdminId = getFirstAdminId()
-  if (firstAdminId && user.id === firstAdminId && !user.isAdmin) {
-    return { ...user, isAdmin: true }
-  }
-  
-  return user
+
+  return authData.record as unknown as User
 }
 
-// Logout - clear auth store, cookie, and reset flags
+// Logout - clear auth store and cookie
 export function logout(): void {
   const pb = getPocketBase()
   pb.authStore.clear()
   clearAuthCookie()
-  resetPromotionFlag()
 }
 
 // Get current authenticated user
@@ -1009,16 +1015,7 @@ export function getCurrentUser(): User | null {
   if (!pb.authStore.isValid || !pb.authStore.model) {
     return null
   }
-  
-  const user = pb.authStore.model as unknown as User
-  
-  // Check if this user is the first admin (fallback if isAdmin field doesn't exist)
-  const firstAdminId = getFirstAdminId()
-  if (firstAdminId && user.id === firstAdminId && !user.isAdmin) {
-    return { ...user, isAdmin: true }
-  }
-  
-  return user
+  return pb.authStore.model as unknown as User
 }
 
 // Check if user is authenticated
@@ -1029,15 +1026,7 @@ export function isAuthenticated(): boolean {
 
 // Check if current user is admin
 export function isAdmin(): boolean {
-  const user = getCurrentUser()
-  if (!user) return false
-  
-  // Check database field first
-  if (user.isAdmin) return true
-  
-  // Fallback: check if this is the first admin stored in localStorage
-  const firstAdminId = getFirstAdminId()
-  return firstAdminId === user.id
+  return !!getCurrentUser()?.isAdmin
 }
 
 // Refresh auth token
@@ -1049,19 +1038,36 @@ export async function refreshAuth(): Promise<User | null> {
   
   try {
     const authData = await pb.collection('users').authRefresh()
-    const user = authData.record as unknown as User
-    
-    // Check if this user is the first admin (fallback if isAdmin field doesn't exist)
-    const firstAdminId = getFirstAdminId()
-    if (firstAdminId && user.id === firstAdminId && !user.isAdmin) {
-      return { ...user, isAdmin: true }
-    }
-    
-    return user
+    return authData.record as unknown as User
   } catch {
     pb.authStore.clear()
     return null
   }
+}
+
+/** Change the signed-in user's name. */
+export async function updateOwnName(name: string): Promise<User> {
+  const pb = getPocketBase()
+  const model = pb.authStore.model as unknown as User | null
+  if (!pb.authStore.isValid || !model) {
+    throw new Error(errorText('notAuthenticated'))
+  }
+  return await pb.collection('users').update<User>(model.id, { name })
+}
+
+/**
+ * Change the signed-in user's password. PocketBase invalidates existing tokens
+ * on a password change, so the session signs in again with the new password.
+ */
+export async function changeOwnPassword(oldPassword: string, password: string): Promise<User> {
+  const pb = getPocketBase()
+  const model = pb.authStore.model as unknown as User | null
+  if (!pb.authStore.isValid || !model) {
+    throw new Error(errorText('notAuthenticated'))
+  }
+  await pb.collection('users').update(model.id, { oldPassword, password, passwordConfirm: password })
+  const authData = await pb.collection('users').authWithPassword(model.email, password)
+  return authData.record as unknown as User
 }
 
 /** Preferences of the signed-in user as last seen by the auth store. */
@@ -1206,19 +1212,6 @@ export async function hasUsers(): Promise<boolean> {
   return false
 }
 
-// Storage for first admin user ID (fallback if isAdmin field doesn't exist)
-const FIRST_ADMIN_ID_KEY = 'planvas_first_admin_id'
-
-export function getFirstAdminId(): string | null {
-  if (typeof window === 'undefined') return null
-  return localStorage.getItem(FIRST_ADMIN_ID_KEY)
-}
-
-export function setFirstAdminId(id: string): void {
-  if (typeof window === 'undefined') return
-  localStorage.setItem(FIRST_ADMIN_ID_KEY, id)
-}
-
 // Helper: Set app_status to indicate setup is complete
 async function setAppStatusComplete(): Promise<void> {
   const pb = getPocketBase()
@@ -1290,59 +1283,21 @@ export async function createFirstAdmin(data: {
   }
   
   try {
-    // Step 1: Create the user with minimal required fields
-    const createData: Record<string, unknown> = {
+    // The server makes the first account an admin (pb_hooks/users.pb.js)
+    const newUser = await pb.collection('users').create<User>({
       email: data.email,
       password: data.password,
       passwordConfirm: data.passwordConfirm,
-    }
-    
-    console.log('[Setup] Creating user with data:', { email: data.email, passwordLength: data.password.length })
-    
-    const newUser = await pb.collection('users').create<User>(createData)
-    
+      name: data.name,
+      emailVisibility: true,
+    })
     console.log('[Setup] User created successfully:', newUser.id)
-    
-    // Step 2: Login with the new user
-    console.log('[Setup] Attempting login...')
-    await pb.collection('users').authWithPassword(data.email, data.password)
-    
-    console.log('[Setup] Logged in successfully')
-    
-    // Step 3: Set app_status to indicate setup is complete
+
+    const authData = await pb.collection('users').authWithPassword(data.email, data.password)
     await setAppStatusComplete()
-    
-    // Step 4: Try to update with additional fields (name, isAdmin)
-    // These might fail if fields don't exist in schema - that's OK
-    try {
-      const updateData: Record<string, unknown> = {}
-      
-      if (data.name) {
-        updateData.name = data.name
-      }
-      updateData.isAdmin = true
-      
-      console.log('[Setup] Attempting to update user with:', updateData)
-      const updatedUser = await pb.collection('users').update<User>(newUser.id, updateData)
-      console.log('[Setup] User updated successfully')
-      
-      await pb.collection('users').authRefresh()
-      
-      // Store this user as the first admin
-      setFirstAdminId(updatedUser.id)
-      markSetupComplete()
-      
-      return updatedUser
-    } catch (updateError) {
-      console.warn('[Setup] Could not update user fields (schema might not have them):', updateError)
-      
-      // Still save as first admin - we'll use localStorage to track admin status
-      setFirstAdminId(newUser.id)
-      markSetupComplete()
-      
-      // Return the user with isAdmin set to true locally
-      return { ...newUser, isAdmin: true }
-    }
+    markSetupComplete()
+
+    return authData.record as unknown as User
   } catch (error: unknown) {
     console.error('[Setup] Error creating user:', error)
     
@@ -1363,75 +1318,21 @@ export async function createFirstAdmin(data: {
     if (pbError.response?.data?.email) {
       throw new Error(errorText('emailInUse'))
     }
-    
+
+    // Accounts already exist, so the server only lets admins create more
+    if (pbError.status === 403) {
+      try {
+        const authData = await pb.collection('users').authWithPassword(data.email, data.password)
+        await setAppStatusComplete()
+        markSetupComplete()
+        return authData.record as unknown as User
+      } catch {
+        throw new Error(errorText('userAlreadyExists'))
+      }
+    }
+
     throw error
   }
-}
-
-// Track if we've already attempted promotion in this session
-let promotionAttempted = false
-
-// Promote current user to admin if they are the only user
-export async function promoteToAdminIfOnlyUser(): Promise<boolean> {
-  const pb = getPocketBase()
-  
-  // Prevent multiple promotion attempts in the same session
-  if (promotionAttempted) {
-    console.log('[Auth] Promotion already attempted in this session, skipping')
-    return false
-  }
-  
-  if (!pb.authStore.isValid || !pb.authStore.model) {
-    return false
-  }
-  
-  const currentUser = pb.authStore.model as unknown as User
-  
-  // Already admin? Nothing to do
-  if (currentUser.isAdmin) {
-    promotionAttempted = true
-    return false
-  }
-  
-  // Check if this user is already marked as first admin in localStorage
-  const firstAdminId = getFirstAdminId()
-  if (firstAdminId === currentUser.id) {
-    console.log('[Auth] User is first admin (localStorage), marking as admin locally')
-    promotionAttempted = true
-    return false
-  }
-  
-  try {
-    promotionAttempted = true
-    
-    // Try to get user count - this might fail if not admin
-    // But we can check if we're the only user by trying to list
-    const result = await pb.collection('users').getList(1, 2)
-    
-    // Only promote if this is the only user
-    if (result.totalItems === 1) {
-      console.log('[Auth] Only user detected, promoting to admin...')
-      await pb.collection('users').update(currentUser.id, { isAdmin: true })
-      
-      // Store as first admin
-      setFirstAdminId(currentUser.id)
-      
-      // Refresh auth to get updated user data
-      await pb.collection('users').authRefresh()
-      console.log('[Auth] User promoted to admin')
-      return true
-    }
-    
-    return false
-  } catch (error) {
-    console.error('[Auth] Failed to check/promote admin status:', error)
-    return false
-  }
-}
-
-// Reset promotion flag (call on logout)
-export function resetPromotionFlag(): void {
-  promotionAttempted = false
 }
 
 // Reset setup status (for debugging)
@@ -1490,16 +1391,25 @@ export async function updateUser(id: string, data: UpdateUserDTO): Promise<User>
   return await pb.collection('users').update<User>(id, data)
 }
 
-// Delete user
-export async function deleteUser(id: string): Promise<boolean> {
+/**
+ * Delete a user (admin). Their projects go to `transferTo`; the server
+ * refuses if they own projects and no recipient is given.
+ */
+export async function deleteUser(id: string, transferTo?: string): Promise<boolean> {
   const pb = getPocketBase()
-  return await pb.collection('users').delete(id)
+  return await pb.collection('users').delete(id, transferTo ? { query: { transfer_to: transferTo } } : undefined)
 }
 
-// Toggle admin status
-export async function setUserAdmin(id: string, isAdmin: boolean): Promise<User> {
+/** Hand a project to another user (admins, or the current owner). */
+export async function transferProjectOwner(projectId: string, userId: string): Promise<Project> {
   const pb = getPocketBase()
-  return await pb.collection('users').update<User>(id, { isAdmin })
+  // The new owner no longer needs a separate grant; removed first, while the
+  // caller still controls the project
+  const grants = await pb.collection('project_permissions').getFullList<ProjectPermission>({
+    filter: pb.filter('user_id = {:userId} && project_id = {:projectId}', { userId, projectId }),
+  })
+  await Promise.all(grants.map(g => pb.collection('project_permissions').delete(g.id)))
+  return await pb.collection('projects').update<Project>(projectId, { user_id: userId })
 }
 
 // ==================== Project Permissions API ====================

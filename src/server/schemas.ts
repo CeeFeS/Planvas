@@ -114,6 +114,36 @@ export const SetMemberInput = z.object({
   permission: PermissionSchema,
 })
 
+export const ListProjectsQuery = z.object({
+  all: z.boolean().optional().describe('Admins only: every project of the installation, not just yours'),
+})
+
+const Email = z.string().trim().email().meta({ examples: ['anna@example.com'] })
+const Password = z.string().min(8, 'At least 8 characters').max(72)
+
+export const CreateUserInput = z.object({
+  email: Email,
+  name: Name.max(200),
+  password: Password,
+  isAdmin: z.boolean().default(false),
+})
+
+export const UpdateUserInput = z.object({
+  email: Email.optional(),
+  name: Name.max(200).optional(),
+  password: Password.optional().describe('Sets a new password; the old one is not needed'),
+  isAdmin: z.boolean().optional(),
+})
+
+export const DeleteUserInput = z.object({
+  transfer_to: Id.optional().describe('New owner of the user’s projects; required when they own any'),
+})
+
+export const ProjectOwnerInput = z.object({
+  email: Email.optional(),
+  user_id: Id.optional(),
+})
+
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>
 export type UpdateProjectInput = z.infer<typeof UpdateProjectInput>
 export type CreateTaskInput = z.infer<typeof CreateTaskInput>
@@ -129,3 +159,8 @@ export type UpdateColumnInput = z.infer<typeof UpdateColumnInput>
 export type SetCustomValueInput = z.infer<typeof SetCustomValueInput>
 export type ShareLinkAction = z.infer<typeof ShareLinkAction>
 export type SetMemberInput = z.infer<typeof SetMemberInput>
+export type ListProjectsQuery = z.infer<typeof ListProjectsQuery>
+export type CreateUserInput = z.infer<typeof CreateUserInput>
+export type UpdateUserInput = z.infer<typeof UpdateUserInput>
+export type DeleteUserInput = z.infer<typeof DeleteUserInput>
+export type ProjectOwnerInput = z.infer<typeof ProjectOwnerInput>

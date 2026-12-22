@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import dynamic from 'next/dynamic'
 import { Plus, Calendar, Clock, Loader2, AlertCircle, Trash2, User, Share2 } from 'lucide-react'
 import Link from 'next/link'
@@ -38,6 +38,8 @@ export default function DashboardPage() {
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null)
   const [shareModalProject, setShareModalProject] = useState<ProjectWithOwner | null>(null)
   const [sortBy, setSortBy] = useState<'priority' | 'name' | 'updated'>('priority')
+  const projectsRef = useRef(projects)
+  projectsRef.current = projects
 
   // Check if first-time setup is needed
   useEffect(() => {
@@ -66,23 +68,6 @@ export default function DashboardPage() {
     checkSetup()
   }, [isAuthenticated, isAuthLoading])
 
-  // Auto-promote first user to admin if needed
-  useEffect(() => {
-    const checkAdminStatus = async () => {
-      if (isAuthenticated && !isAuthLoading) {
-        try {
-          const wasPromoted = await api.promoteToAdminIfOnlyUser()
-          if (wasPromoted) {
-            refreshUser()
-          }
-        } catch (err) {
-          console.error('[Auth] Error checking admin status:', err)
-        }
-      }
-    }
-    checkAdminStatus()
-  }, [isAuthenticated, isAuthLoading, refreshUser])
-
   // Load projects from PocketBase
   useEffect(() => {
     // Don't load projects if not authenticated
@@ -91,9 +76,9 @@ export default function DashboardPage() {
       return
     }
 
-    const loadProjects = async () => {
+    const loadProjects = async (showSpinner = true) => {
       try {
-        setIsLoading(true)
+        if (showSpinner) setIsLoading(true)
         const data = await api.fetchProjects()
         setProjects(data)
         setError(null)
@@ -110,15 +95,24 @@ export default function DashboardPage() {
     // Subscribe to project changes for realtime updates
     const pb = getPocketBase()
     pb.collection('projects').subscribe<ProjectWithOwner>('*', (e) => {
+      // A new owner changes the owner name and may move the project
+      // onto or off this dashboard
+      const known = projectsRef.current.find(p => p.id === e.record.id)
+      if (e.action === 'update' && (known ? known.user_id !== e.record.user_id : e.record.user_id === user?.id)) {
+        loadProjects(false)
+        return
+      }
       setProjects(prev => {
         if (e.action === 'create') {
-          // Check if already exists (avoid duplicates from our own create)
-          if (prev.find(p => p.id === e.record.id)) {
+          // Avoid duplicates from our own create; admins also hear about
+          // projects of other users, which do not belong on this dashboard
+          if (prev.find(p => p.id === e.record.id) || e.record.user_id !== user?.id) {
             return prev
           }
           return [e.record, ...prev]
         } else if (e.action === 'update') {
-          return prev.map(p => p.id === e.record.id ? e.record : p)
+          // Keep the owner name joined in by fetchProjects
+          return prev.map(p => p.id === e.record.id ? { ...p, ...e.record } : p)
         } else if (e.action === 'delete') {
           return prev.filter(p => p.id !== e.record.id)
         }
@@ -131,7 +125,7 @@ export default function DashboardPage() {
         pb.collection('projects').unsubscribe('*')
       } catch { /* ignore */ }
     }
-  }, [isAuthenticated, t])
+  }, [isAuthenticated, user?.id, t])
 
   // Delete project
   const handleDeleteProject = async (id: string, e: React.MouseEvent) => {

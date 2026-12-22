@@ -1,9 +1,152 @@
 'use client'
 
 import { useState } from 'react'
-import { LogOut, User, Mail, Shield, Loader2 } from 'lucide-react'
+import { LogOut, User, Mail, Shield, Loader2, Check } from 'lucide-react'
 import { useAuth } from '@/lib/auth-context'
 import { useTranslation } from '@/lib/language-context'
+import * as api from '@/lib/pocketbase-api'
+
+const inputClass = `w-full px-3 py-2 rounded-lg border border-paper-lines bg-surface
+  text-ink placeholder:text-ink-faded text-sm
+  focus:outline-none focus:ring-2 focus:ring-ink-blue/20 focus:border-ink-blue`
+
+type FormStatus = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved'; message: string } | { kind: 'error'; message: string }
+
+function StatusLine({ status }: { status: FormStatus }) {
+  if (status.kind === 'saved') {
+    return (
+      <span className="flex items-center gap-1 text-sm text-chip-green-500">
+        <Check size={14} />
+        {status.message}
+      </span>
+    )
+  }
+  if (status.kind === 'error') {
+    return <span className="text-sm text-red-600">{status.message}</span>
+  }
+  return null
+}
+
+function NameForm({ currentName }: { currentName: string }) {
+  const { t } = useTranslation()
+  const [name, setName] = useState(currentName)
+  const [status, setStatus] = useState<FormStatus>({ kind: 'idle' })
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmed = name.trim()
+    if (!trimmed || trimmed === currentName) return
+    try {
+      setStatus({ kind: 'saving' })
+      await api.updateOwnName(trimmed)
+      setStatus({ kind: 'saved', message: t('profile', 'nameSaved') })
+    } catch (err) {
+      console.error('Failed to update name:', err)
+      setStatus({ kind: 'error', message: t('profile', 'nameError') })
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <h3 className="font-hand text-lg text-ink mb-3">{t('profile', 'name')}</h3>
+      <div className="flex items-center gap-3">
+        <input
+          type="text"
+          value={name}
+          onChange={e => setName(e.target.value)}
+          className={`${inputClass} flex-1`}
+        />
+        <button
+          type="submit"
+          disabled={status.kind === 'saving' || !name.trim() || name.trim() === currentName}
+          className="btn-notebook btn-notebook-primary text-sm disabled:opacity-50"
+        >
+          {status.kind === 'saving' ? <Loader2 size={16} className="animate-spin" /> : t('common', 'save')}
+        </button>
+      </div>
+      <div className="mt-2 min-h-[1.25rem]">
+        <StatusLine status={status} />
+      </div>
+    </form>
+  )
+}
+
+function PasswordForm() {
+  const { t } = useTranslation()
+  const [oldPassword, setOldPassword] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [status, setStatus] = useState<FormStatus>({ kind: 'idle' })
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!oldPassword || !password || !confirm) {
+      setStatus({ kind: 'error', message: t('setup', 'fillAllFields') })
+      return
+    }
+    if (password.length < 8) {
+      setStatus({ kind: 'error', message: t('setup', 'minPassword') })
+      return
+    }
+    if (password !== confirm) {
+      setStatus({ kind: 'error', message: t('profile', 'passwordMismatch') })
+      return
+    }
+    try {
+      setStatus({ kind: 'saving' })
+      await api.changeOwnPassword(oldPassword, password)
+      setOldPassword('')
+      setPassword('')
+      setConfirm('')
+      setStatus({ kind: 'saved', message: t('profile', 'passwordChanged') })
+    } catch (err) {
+      console.error('Failed to change password:', err)
+      setStatus({ kind: 'error', message: t('profile', 'passwordError') })
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      <h3 className="font-hand text-lg text-ink">{t('profile', 'changePassword')}</h3>
+      <input
+        type="password"
+        value={oldPassword}
+        onChange={e => setOldPassword(e.target.value)}
+        placeholder={t('profile', 'currentPassword')}
+        autoComplete="current-password"
+        className={inputClass}
+      />
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <input
+          type="password"
+          value={password}
+          onChange={e => setPassword(e.target.value)}
+          placeholder={t('profile', 'newPassword')}
+          autoComplete="new-password"
+          className={inputClass}
+        />
+        <input
+          type="password"
+          value={confirm}
+          onChange={e => setConfirm(e.target.value)}
+          placeholder={t('profile', 'confirmPassword')}
+          autoComplete="new-password"
+          className={inputClass}
+        />
+      </div>
+      <div className="flex items-center gap-3">
+        <button
+          type="submit"
+          disabled={status.kind === 'saving'}
+          className="btn-notebook text-sm disabled:opacity-50"
+        >
+          {status.kind === 'saving' ? <Loader2 size={16} className="animate-spin" /> : t('profile', 'changePassword')}
+        </button>
+        <StatusLine status={status} />
+      </div>
+    </form>
+  )
+}
 
 export function ProfilePanel() {
   const { user, logout, isAdmin } = useAuth()
@@ -102,6 +245,9 @@ export function ProfilePanel() {
           )}
         </div>
       </div>
+
+      <NameForm currentName={user.name ?? ''} />
+      <PasswordForm />
 
       {/* Logout */}
       <div className="pt-4 border-t border-paper-lines">

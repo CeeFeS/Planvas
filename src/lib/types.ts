@@ -308,6 +308,9 @@ export interface CreateUserDTO {
 
 export interface UpdateUserDTO {
   name?: string
+  email?: string
+  password?: string
+  passwordConfirm?: string
   isAdmin?: boolean
 }
 

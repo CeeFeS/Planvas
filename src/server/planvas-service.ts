@@ -32,6 +32,10 @@ import type {
   CreateProjectInput,
   CreateResourceInput,
   CreateTaskInput,
+  CreateUserInput,
+  DeleteUserInput,
+  ListProjectsQuery,
+  ProjectOwnerInput,
   ResourceColorInput,
   SetAllocationsInput,
   SetCustomValueInput,
@@ -41,6 +45,7 @@ import type {
   UpdateProjectInput,
   UpdateResourceInput,
   UpdateTaskInput,
+  UpdateUserInput,
   UtilizationQuery,
 } from './schemas'
 
@@ -181,7 +186,7 @@ async function permissionFor({ pb, user }: PlanvasContext, project: Project): Pr
       pb.filter('user_id = {:userId} && project_id = {:projectId}', { userId: user.id, projectId: project.id })
     )
     .catch(() => null)
-  return grant?.permission_level ?? 'view'
+  return grant?.permission_level ?? (user.isAdmin ? 'edit' : 'view')
 }
 
 /** Everything the grid shows for one project, fetched with the caller's rights. */
@@ -211,16 +216,99 @@ export function me({ user }: PlanvasContext) {
   }
 }
 
+// ==================== Users (admins) ====================
+
+function requireAdmin({ user }: PlanvasContext) {
+  if (!user.isAdmin) throw new ApiError(403, 'Only administrators can do this')
+}
+
+function userView(user: User) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    isAdmin: !!user.isAdmin,
+    created: user.created,
+  }
+}
+
+export async function listUsers(ctx: PlanvasContext) {
+  requireAdmin(ctx)
+  const { pb } = ctx
+  const [users, projects] = await Promise.all([
+    pb.collection('users').getFullList<User>({ sort: 'name' }),
+    pb.collection('projects').getFullList<Project>({ fields: 'id,user_id' }),
+  ])
+  const owned = new Map<string, number>()
+  projects.forEach(p => owned.set(p.user_id, (owned.get(p.user_id) ?? 0) + 1))
+  return users.map(u => ({ ...userView(u), projects: owned.get(u.id) ?? 0 }))
+}
+
+export async function createUser(ctx: PlanvasContext, input: CreateUserInput) {
+  requireAdmin(ctx)
+  const user = await ctx.pb.collection('users').create<User>({
+    email: input.email,
+    name: input.name,
+    password: input.password,
+    passwordConfirm: input.password,
+    isAdmin: input.isAdmin,
+    emailVisibility: true,
+  })
+  return userView(user)
+}
+
+export async function updateUser(ctx: PlanvasContext, userId: string, input: UpdateUserInput) {
+  requireAdmin(ctx)
+  if (userId === ctx.user.id && input.isAdmin === false) {
+    throw new ApiError(400, 'You cannot remove your own admin role')
+  }
+  const patch: Record<string, unknown> = {}
+  if (input.email !== undefined) patch.email = input.email
+  if (input.name !== undefined) patch.name = input.name
+  if (input.isAdmin !== undefined) patch.isAdmin = input.isAdmin
+  if (input.password !== undefined) {
+    patch.password = input.password
+    patch.passwordConfirm = input.password
+  }
+  const user = await ctx.pb.collection('users').update<User>(userId, patch)
+  return userView(user)
+}
+
+/** Deletes an account; its projects go to `transfer_to` (enforced in pb_hooks/users.pb.js). */
+export async function deleteUser(ctx: PlanvasContext, userId: string, { transfer_to }: DeleteUserInput) {
+  requireAdmin(ctx)
+  if (userId === ctx.user.id) throw new ApiError(400, 'You cannot delete your own account')
+  await ctx.pb.collection('users').delete(userId, transfer_to ? { query: { transfer_to } } : undefined)
+  return { deleted: true, transferred_to: transfer_to ?? null }
+}
+
+async function resolveUserId(pb: PocketBase, input: { email?: string; user_id?: string }): Promise<string> {
+  if (input.user_id) return input.user_id
+  if (!input.email) throw new ApiError(400, 'Pass email or user_id')
+  const user = await pb
+    .collection('users')
+    .getFirstListItem<User>(pb.filter('email = {:email}', { email: input.email }))
+    .catch(() => null)
+  if (!user) throw new ApiError(404, 'No user with this email')
+  return user.id
+}
+
 // ==================== Projects ====================
 
-export async function listProjects(ctx: PlanvasContext) {
+export async function listProjects(ctx: PlanvasContext, { all = false }: ListProjectsQuery = {}) {
   const { pb, user } = ctx
-  const [projects, grants] = await Promise.all([
+  if (all) requireAdmin(ctx)
+  const [readable, grants] = await Promise.all([
     pb.collection('projects').getFullList<Project>({ sort: 'name' }),
     pb.collection('project_permissions').getFullList<ProjectPermission>({
       filter: pb.filter('user_id = {:userId}', { userId: user.id }),
     }),
   ])
+  // Admins may read every project; without `all` they get the same list as everyone else
+  const granted = new Set(grants.map(g => g.project_id))
+  const projects = all
+    ? readable
+    : readable.filter(p => p.user_id === user.id || granted.has(p.id))
 
   const ownerIds = [...new Set(projects.map(p => p.user_id).filter(Boolean))]
   const owners = new Map<string, User>()
@@ -235,7 +323,9 @@ export async function listProjects(ctx: PlanvasContext) {
   return projects.map(project => ({
     ...projectView(project),
     owner_name: owners.get(project.user_id)?.name || owners.get(project.user_id)?.email || null,
-    permission: (project.user_id === user.id ? 'owner' : grantByProject.get(project.id) ?? 'view') as Permission,
+    permission: (project.user_id === user.id
+      ? 'owner'
+      : grantByProject.get(project.id) ?? (user.isAdmin ? 'edit' : 'view')) as Permission,
   }))
 }
 
@@ -704,17 +794,7 @@ export async function listMembers({ pb }: PlanvasContext, projectId: string) {
 }
 
 export async function setMember({ pb }: PlanvasContext, projectId: string, input: SetMemberInput) {
-  let userId = input.user_id
-  if (!userId) {
-    if (!input.email) throw new ApiError(400, 'Pass email or user_id')
-    const user = await pb
-      .collection('users')
-      .getFirstListItem<User>(pb.filter('email = {:email}', { email: input.email }))
-      .catch(() => null)
-    if (!user) throw new ApiError(404, 'No user with this email')
-    userId = user.id
-  }
-
+  const userId = await resolveUserId(pb, input)
   const project = await pb.collection('projects').getOne<Project>(projectId)
   if (project.user_id === userId) throw new ApiError(400, 'The owner already has full access')
 
@@ -737,6 +817,23 @@ export async function removeMember({ pb }: PlanvasContext, projectId: string, us
   if (!grant) throw new ApiError(404, 'This user has no access to the project')
   await pb.collection('project_permissions').delete(grant.id)
   return { deleted: true }
+}
+
+/** Hands a project to another user (admins or the current owner). */
+export async function setProjectOwner({ pb }: PlanvasContext, projectId: string, input: ProjectOwnerInput) {
+  const userId = await resolveUserId(pb, input)
+  const owner = await pb.collection('users').getOne<User>(userId).catch(() => null)
+  if (!owner) throw new ApiError(404, 'No user with this id')
+
+  const project = await pb.collection('projects').getOne<Project>(projectId)
+  if (project.user_id !== userId) {
+    // The new owner no longer needs a separate grant; removed first, while the
+    // caller still controls the project
+    const grant = await findGrant(pb, projectId, userId)
+    if (grant) await pb.collection('project_permissions').delete(grant.id)
+    await pb.collection('projects').update(projectId, { user_id: userId })
+  }
+  return { project_id: projectId, owner_id: userId, owner_name: owner.name || owner.email }
 }
 
 // ==================== Export ====================

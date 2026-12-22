@@ -10,7 +10,7 @@
 [![Backend: PocketBase](https://img.shields.io/badge/Backend-PocketBase-blue?style=flat-square)](https://pocketbase.io/)
 [![Docker Ready](https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](https://opensource.org/licenses/MIT)
-![Version](https://img.shields.io/badge/Version-0.11.0-green?style=flat-square)
+![Version](https://img.shields.io/badge/Version-0.12.0-green?style=flat-square)
 
 </div>
 
@@ -71,6 +71,15 @@ Give someone view or edit access. The same dialog turns on a public view-only li
 - Share a project as view or edit.
 - Public view-only link at `/share/[token]`.
 - CSV export from the share dialog.
+
+**Users and roles**
+
+- The first account becomes the administrator. After that only admins create accounts; there is no open sign-up.
+- **Settings → Administration**: add, edit and delete users, set a new password, grant or revoke the admin role.
+- Deleting a user hands their projects to someone you pick (yourself by default).
+- Admins see and edit every project, can change its owner and manage who it is shared with.
+- There is always at least one admin, and no one can remove their own role or account.
+- Everyone can change their name and password under **Settings → Profile**.
 
 **Automation**
 
@@ -175,13 +184,14 @@ Dates are `YYYY-MM-DD`; any date inside a slot addresses that slot, weeks start 
 | | |
 |---|---|
 | Auth | `POST /auth/login`, `POST /auth/refresh`, `GET /me`, `GET /health` |
-| Projects | `GET` `POST /projects`, `GET` `PATCH` `DELETE /projects/:id` (`GET` returns the full tree) |
+| Projects | `GET` `POST /projects` (admins: `?all=true`), `GET` `PATCH` `DELETE /projects/:id` (`GET` returns the full tree) |
 | Reports | `GET /projects/:id/utilization?from&to`, `GET /projects/:id/export.csv?lang=en\|de` |
 | Tasks | `POST /projects/:id/tasks`, `PATCH` `DELETE /tasks/:id` (`parent_id` moves a task) |
 | Resources | `POST /tasks/:id/resources`, `PATCH` `DELETE /resources/:id`, `PUT /resources/:id/color` |
 | Allocations | `PUT` `DELETE /resources/:id/allocations` with `dates` or `from`/`to` (`DELETE` also takes `all`) |
 | Columns | `POST /projects/:id/columns`, `PATCH` `DELETE /columns/:id`, `PUT /columns/:id/values` |
-| Sharing | `PUT` `DELETE /projects/:id/share-link`, `GET` `PUT /projects/:id/members`, `DELETE /projects/:id/members/:userId` |
+| Sharing | `PUT` `DELETE /projects/:id/share-link`, `GET` `PUT /projects/:id/members`, `DELETE /projects/:id/members/:userId`, `PUT /projects/:id/owner` |
+| Users (admins) | `GET` `POST /users`, `PATCH /users/:id`, `DELETE /users/:id?transfer_to=…` |
 
 All paths start with `/api/v1`. Errors come back as `{ "error": { "status", "message", "details" } }`.
 
@@ -214,13 +224,13 @@ src/app            Next.js routes (dashboard, project, public share, /docs, /api
 src/components     grid, brush, sharing, auth
 src/lib            API client, planning rules, i18n, types
 src/server         REST and MCP service layer
-pocketbase         migrations and PocketBase image
+pocketbase         migrations, hooks and PocketBase image
 nginx              reverse proxy
 ```
 
 ## Roadmap
 
-Already in: dark mode, public links, CSV export, priorities, custom columns, filters, resource colors, REST API and MCP.
+Already in: dark mode, public links, CSV export, priorities, custom columns, filters, resource colors, REST API and MCP, user management.
 
 Not yet: PDF and Excel export, long-lived API keys. Ideas past that — calendar sync, utilization charts, overallocation notices — belong in a GitHub issue.
 
